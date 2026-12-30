@@ -1,12 +1,12 @@
-name: Build Android APK
+name: Crear APK de Android
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "master" ]
   workflow_dispatch:
 
 jobs:
-  build:
+  construir:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -18,26 +18,45 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Install Android SDK
+        run: |
+          set -e
+          SDK_ROOT="$HOME/android-sdk"
+          mkdir -p "$SDK_ROOT/cmdline-tools"
+          curl -sSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q /tmp/cmdline-tools.zip -d /tmp/cmd-extract
+          mv /tmp/cmd-extract/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          export PATH="$SDK_ROOT/cmdline-tools/latest/bin:$SDK_ROOT/platform-tools:$PATH"
+
+          yes | sdkmanager --sdk_root="$SDK_ROOT" --licenses >/dev/null
+          sdkmanager --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
       - name: Apply root icon.png to Android resources
         run: |
+          set -e
           if [ ! -f icon.png ]; then
             echo "No se encontro icon.png en la raiz del repositorio"
             exit 1
           fi
 
-          # Ajusta RES_DIR si tu repo no tiene RodillaAlSuelo/ como subcarpeta
           if [ -d "RodillaAlSuelo/app/src/main/res" ]; then
-            RES_DIR="RodillaAlSuelo/app/src/main/res"
+            PROJECT_DIR="RodillaAlSuelo"
+          elif [ -d "app/src/main/res" ]; then
+            PROJECT_DIR="."
           else
-            RES_DIR="app/src/main/res"
+            echo "No se encontro carpeta app/src/main/res"
+            exit 1
           fi
 
+          RES_DIR="$PROJECT_DIR/app/src/main/res"
           for density in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
             mkdir -p "$RES_DIR/$density"
             cp icon.png "$RES_DIR/$density/ic_launcher.png"
@@ -46,9 +65,23 @@ jobs:
 
           mkdir -p "$RES_DIR/drawable"
           cp icon.png "$RES_DIR/drawable/ic_launcher.png"
+          rm -rf "$RES_DIR/mipmap-anydpi-v26"
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+        run: |
+          set -e
+          cd "$PROJECT_DIR"
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --stacktrace
+          else
+            gradle assembleDebug --stacktrace
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
